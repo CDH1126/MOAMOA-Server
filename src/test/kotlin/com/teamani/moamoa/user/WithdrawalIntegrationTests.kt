@@ -6,6 +6,7 @@ import com.teamani.moamoa.global.exception.ErrorCode
 import com.teamani.moamoa.meeting.dto.MeetingCreateRequest
 import com.teamani.moamoa.meeting.dto.MeetingJoinRequest
 import com.teamani.moamoa.meeting.service.MeetingService
+import com.teamani.moamoa.member.entity.MemberRole
 import com.teamani.moamoa.member.repository.MemberRepository
 import com.teamani.moamoa.member.service.MemberService
 import com.teamani.moamoa.schedule.entity.Schedule
@@ -150,6 +151,23 @@ class WithdrawalIntegrationTests : BehaviorSpec() {
                     errorOf { userService.withdraw(user.userId, withdrawalRequest()) } shouldBe ErrorCode.UNPROCESSABLE_ENTITY
                     memberRepository.findByMeetingIdAndUserId(meetingId, user.userId).shouldNotBeNull()
                     appUserRepository.findById(user.userId).orElseThrow().deletedAt.shouldBeNull()
+                }
+            }
+
+            When("진행 중인 모임에 다른 관리자가 있는 관리자이면") {
+                Then("탈퇴하고 다른 관리자는 모임에 그대로 남는다") {
+                    val user = signUp()
+                    val otherAdmin = signUp()
+                    val meetingId = createMeeting(user)
+                    meetingService.joinMeeting(otherAdmin.userId, MeetingJoinRequest(inviteCode = inviteCode(meetingId, user)))
+                    // 관리자 권한 변경 API가 없어 DB에서 직접 관리자로 바꿈
+                    jdbcTemplate.update("update member set role = 'ADMIN' where id = ?", memberId(meetingId, otherAdmin))
+
+                    userService.withdraw(user.userId, withdrawalRequest())
+
+                    memberRepository.findByMeetingIdAndUserId(meetingId, user.userId).shouldBeNull()
+                    memberRepository.findByMeetingIdAndUserId(meetingId, otherAdmin.userId).shouldNotBeNull().role shouldBe MemberRole.ADMIN
+                    appUserRepository.findById(user.userId).orElseThrow().deletedAt.shouldNotBeNull()
                 }
             }
         }

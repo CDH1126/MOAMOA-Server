@@ -117,7 +117,7 @@ class UserService(
         return WithdrawalResponse(success = true)
     }
 
-    // 재가입 제한 기간이 지난 탈퇴 이메일 해시 삭제 (스케줄러가 하루 한 번 호출)
+    // 재가입 제한 기간이 지난 탈퇴 이메일 해시 삭제 (스케줄러가 매시간 호출)
     @Transactional
     fun clearExpiredWithdrawnEmailHashes(now: OffsetDateTime): Int =
         appUserRepository.clearWithdrawnEmailHashes(now.minusDays(REJOIN_RESTRICTION_DAYS))

@@ -2,8 +2,10 @@ package com.teamani.moamoa.user
 
 import com.teamani.moamoa.global.exception.ApiException
 import com.teamani.moamoa.global.exception.ErrorCode
+import com.teamani.moamoa.meeting.dto.MeetingJoinRequest
 import com.teamani.moamoa.meeting.entity.Meeting
 import com.teamani.moamoa.meeting.repository.MeetingRepository
+import com.teamani.moamoa.meeting.service.MeetingService
 import com.teamani.moamoa.member.entity.Member
 import com.teamani.moamoa.member.entity.MemberRole
 import com.teamani.moamoa.member.repository.MemberRepository
@@ -65,8 +67,8 @@ class WithdrawalConcurrencyTests : BehaviorSpec() {
     @Autowired lateinit var billingService: RegularDuesBillingService
     @Autowired lateinit var userService: UserService
     @Autowired lateinit var authService: AuthService
+    @Autowired lateinit var meetingService: MeetingService
     @Autowired lateinit var meetingRepository: MeetingRepository
-    @Autowired lateinit var memberRepository: MemberRepository
     @Autowired lateinit var settlementRepository: SettlementRepository
     @Autowired lateinit var regularDuesRepository: RegularDuesRepository
 
@@ -74,10 +76,11 @@ class WithdrawalConcurrencyTests : BehaviorSpec() {
     @MockitoSpyBean lateinit var settlementMemberRepository: SettlementMemberRepository
     @MockitoSpyBean lateinit var voteRepository: VoteRepository
     @MockitoSpyBean lateinit var passwordResetTokenRepository: PasswordResetTokenRepository
+    @MockitoSpyBean lateinit var memberRepository: MemberRepository
 
     init {
         afterTest {
-            reset(settlementMemberRepository, voteRepository, passwordResetTokenRepository)
+            reset(settlementMemberRepository, voteRepository, passwordResetTokenRepository, memberRepository)
         }
 
         Given("관리자와 구성원이 있는 모임에서") {
@@ -196,6 +199,74 @@ class WithdrawalConcurrencyTests : BehaviorSpec() {
                 }
             }
         }
+
+        Given("가입한 사용자가 탈퇴하면서 다른 모임에 초대코드로 가입할 때") {
+            When("탈퇴가 사용자를 잠근 직후 가입이 들어오면") {
+                Then("가입은 탈퇴가 끝날 때까지 기다린 뒤 탈퇴한 계정으로 보고 401이고 구성원이 생기지 않는다") {
+                    val saved = savedMeeting()
+                    val inviteCode = meetingRepository.findById(saved.meetingId).orElseThrow().inviteCode
+                    val user = signUp()
+                    // 탈퇴가 사용자를 잠그고 토큰을 지우는 중에 멈춤
+                    val pause = Pause()
+                    doAnswer(beforeReal(passwordResetTokenRepository, pause::hold)).`when`(passwordResetTokenRepository)
+                        .deleteAllByUserId(anyLong())
+                    val executor = Executors.newFixedThreadPool(2)
+
+                    try {
+                        val withdraw = executor.start { userService.withdraw(user.userId, WithdrawalRequest(password = PASSWORD)) }
+                        pause.awaitPaused()
+                        val join = executor.start { meetingService.joinMeeting(user.userId, MeetingJoinRequest(inviteCode = inviteCode)) }
+
+                        shouldThrow<TimeoutException> { join.get(WAIT_MILLIS, TimeUnit.MILLISECONDS) }
+                        pause.release()
+
+                        withdraw.get(10, TimeUnit.SECONDS).shouldBeNull()
+                        (join.get(10, TimeUnit.SECONDS) as ApiException).errorCode shouldBe ErrorCode.UNAUTHORIZED
+                    } finally {
+                        pause.release()
+                        executor.shutdownNow()
+                    }
+                    memberRepository.findByMeetingIdAndUserId(saved.meetingId, user.userId).shouldBeNull()
+                }
+            }
+
+            When("가입이 사용자를 잠근 직후 탈퇴가 들어오면") {
+                Then("탈퇴는 가입이 끝날 때까지 기다린 뒤 새로 생긴 구성원까지 정리하고 성공한다") {
+                    val saved = savedMeeting()
+                    val inviteCode = meetingRepository.findById(saved.meetingId).orElseThrow().inviteCode
+                    val user = signUp()
+                    // 가입이 사용자를 잠근 뒤 중복 가입을 확인하는 중에 멈춤 (구성원 저장 전)
+                    val pause = Pause()
+                    doAnswer(beforeReal(memberRepository, pause::hold)).`when`(memberRepository)
+                        .existsByMeetingIdAndUserId(anyLong(), anyLong())
+                    val executor = Executors.newFixedThreadPool(2)
+
+                    try {
+                        val join = executor.start { meetingService.joinMeeting(user.userId, MeetingJoinRequest(inviteCode = inviteCode)) }
+                        pause.awaitPaused()
+                        val withdraw = executor.start { userService.withdraw(user.userId, WithdrawalRequest(password = PASSWORD)) }
+
+                        shouldThrow<TimeoutException> { withdraw.get(WAIT_MILLIS, TimeUnit.MILLISECONDS) }
+                        pause.release()
+
+                        join.get(10, TimeUnit.SECONDS).shouldBeNull()
+                        withdraw.get(10, TimeUnit.SECONDS).shouldBeNull()
+                    } finally {
+                        pause.release()
+                        executor.shutdownNow()
+                    }
+                    memberRepository.findByMeetingIdAndUserId(saved.meetingId, user.userId).shouldBeNull()
+                }
+            }
+        }
+    }
+
+    private data class SignedUp(val userId: Long, val refreshToken: String)
+
+    private fun signUp(): SignedUp {
+        val email = "withdrawal-race-${UUID.randomUUID().toString().take(8)}@moamoa.test"
+        val signedUp = userService.signUp(UserSignUpRequest(name = "김모아", email = email, password = PASSWORD, agreedToTerms = true))
+        return SignedUp(signedUp.userId, signedUp.refreshToken)
     }
 
     private data class SavedMeeting(val meetingId: Long, val adminMemberId: Long, val memberId: Long)
