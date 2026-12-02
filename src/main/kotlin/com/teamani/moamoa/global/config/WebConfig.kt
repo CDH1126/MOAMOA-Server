@@ -18,8 +18,11 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer
 class WebConfig(
     @Lazy private val jwtTokenProvider: JwtTokenProvider,
     @Lazy private val appUserRepository: AppUserRepository,
-    @Value("\${moamoa.qa-mode.enabled:false}") private val qaModeEnabled: Boolean
+    @Value("\${moamoa.qa-mode.enabled:false}") qaModeValue: String
 ) : WebMvcConfigurer {
+
+    // QaUserInitializer의 @ConditionalOnProperty(havingValue = "true")와 같은 기준으로 판단 (yes·on·1은 꺼진 것으로 처리)
+    private val qaModeEnabled = qaModeValue.equals("true", ignoreCase = true)
 
     // @CurrentUserId 값은 토큰에서 꺼내 채우므로, Swagger 문서에 요청 파라미터로 나오지 않게 제외
     init {
