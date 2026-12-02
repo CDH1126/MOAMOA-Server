@@ -269,6 +269,48 @@ class SettlementUpdateIntegrationTests : BehaviorSpec() {
                 }
             }
 
+            When("이번 회차 정산의 정산명·계좌를 4-11로 따로 고친 뒤 4-9에서 금액만 바꾸고 이번 회차 반영을 켜면") {
+                Then("금액만 반영되고 따로 고친 정산명·계좌는 유지되며, 이어서 4-9에서 계좌를 바꾸면 계좌가 반영된다") {
+                    val m = savedMeeting()
+                    val regularDues = savedRegularDues(m)
+                    val regularDuesId = checkNotNull(regularDues.id)
+                    val settlementId = savedPeriodSettlement(m, regularDues, listOf(m.admin, m.members[0]))
+                    // 이번 달만 다른 계좌로 받음
+                    update(
+                        m, settlementId,
+                        SettlementUpdateRequest(
+                            title = Optional.of("12월 회비"),
+                            bankName = Optional.of("신한은행"),
+                            accountNumber = Optional.of("222222222222")
+                        )
+                    )
+
+                    regularDuesService.updateRegularDues(
+                        m.meetingId, m.adminUserId, regularDuesId,
+                        RegularDuesUpdateRequest(amount = Optional.of(15000), applyToCurrentSettlement = true)
+                    ).currentSettlementApplied shouldBe true
+
+                    val afterAmount = settlementRepository.findById(settlementId).orElseThrow()
+                    afterAmount.title shouldBe "12월 회비"
+                    afterAmount.bankName shouldBe "신한은행"
+                    afterAmount.accountNumber shouldBe "222222222222"
+                    afterAmount.totalAmount shouldBe 30000
+                    amounts(settlementId).values.toSet() shouldBe setOf(15000)
+                    noticeRepository.findById(afterAmount.noticeId!!).orElseThrow().content shouldStartWith "변경된 항목: 금액\n"
+
+                    regularDuesService.updateRegularDues(
+                        m.meetingId, m.adminUserId, regularDuesId,
+                        RegularDuesUpdateRequest(bankName = Optional.of("우리은행"), applyToCurrentSettlement = true)
+                    ).currentSettlementApplied shouldBe true
+
+                    val afterAccount = settlementRepository.findById(settlementId).orElseThrow()
+                    afterAccount.bankName shouldBe "우리은행"
+                    afterAccount.accountNumber shouldBe "123456789012"
+                    afterAccount.title shouldBe "12월 회비"
+                    noticeRepository.findById(afterAccount.noticeId!!).orElseThrow().content shouldStartWith "변경된 항목: 계좌\n"
+                }
+            }
+
             When("납부 제출 기록이 있는데 이번 회차 반영을 켜거나, 반영을 켜지 않으면") {
                 Then("제출 기록이 있으면 false로 설정만 저장하고, 켜지 않으면 null이다") {
                     val m = savedMeeting()

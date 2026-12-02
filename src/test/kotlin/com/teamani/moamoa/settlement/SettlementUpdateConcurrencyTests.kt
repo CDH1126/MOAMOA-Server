@@ -148,6 +148,39 @@ class SettlementUpdateConcurrencyTests : BehaviorSpec() {
                         setOf(saved.adminMemberId, otherMemberId)
                 }
             }
+
+            When("한 관리자가 대상을 추가하는 중에 다른 관리자가 옛 대상 목록으로 수정하면") {
+                Then("뒤 요청은 앞 수정이 끝날 때까지 기다린 뒤 추가된 구성원을 지우지 않고 409이다") {
+                    val saved = savedSettlement()
+                    val otherMemberId = checkNotNull(
+                        memberRepository.save(Member(meetingId = saved.meetingId, userId = OTHER_USER_ID, role = MemberRole.MEMBER)).id
+                    )
+                    // 앞 수정이 정산을 잠그고 납부 항목을 조회하기 직전에 멈춤
+                    val pause = Pause()
+                    doAnswer(beforeReal(settlementMemberRepository, pause::hold)).`when`(settlementMemberRepository)
+                        .findAllBySettlementIdOrderByIdAsc(anyLong())
+                    val executor = Executors.newFixedThreadPool(2)
+
+                    try {
+                        // 앞 수정: [관리자, 구성원] → [관리자, 구성원, 다른 구성원]
+                        val first = executor.start { updateMembers(saved, listOf(saved.adminMemberId, saved.memberId, otherMemberId)) }
+                        pause.awaitPaused()
+                        // 뒤 수정: 옛 화면 기준으로 [관리자, 구성원]을 보냄 (요청한 구성원은 모두 남아 있어 빠진 사람은 없어 보임)
+                        val second = executor.start { updateMembers(saved, listOf(saved.adminMemberId, saved.memberId)) }
+
+                        shouldThrow<TimeoutException> { second.get(WAIT_MILLIS, TimeUnit.MILLISECONDS) }
+                        pause.release()
+
+                        first.get(10, TimeUnit.SECONDS).shouldBeNull()
+                        (second.get(10, TimeUnit.SECONDS) as ApiException).errorCode shouldBe ErrorCode.CONFLICT
+                    } finally {
+                        pause.release()
+                        executor.shutdownNow()
+                    }
+                    settlementMemberRepository.findAllBySettlementIdOrderByIdAsc(saved.settlementId).map { it.memberId }.toSet() shouldBe
+                        setOf(saved.adminMemberId, saved.memberId, otherMemberId)
+                }
+            }
         }
     }
 

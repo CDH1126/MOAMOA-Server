@@ -129,6 +129,10 @@ class RegularDuesService(
             validateTotalAmount(meetingId, amount)
         }
 
+        // 이번 회차 반영 때 실제로 바뀐 항목만 적용하도록 수정 전 값 보관
+        val beforeTitle = regularDues.title
+        val beforeAmount = regularDues.amount
+        val beforeAccount = Triple(regularDues.bankName, regularDues.accountNumber, regularDues.accountHolder)
         // 변경 감지(Dirty Checking)로 트랜잭션 종료 시 반영, 이미 생성된 회차 정산은 바뀌지 않음
         regularDues.update(
             title = title,
@@ -146,7 +150,12 @@ class RegularDuesService(
 
         // 이번 회차 반영 (정기 회비 잠금을 잡은 상태라 잠금 순서: 정기 회비 → 공지 → 정산)
         val currentSettlementApplied = if (request.applyToCurrentSettlement == true) {
-            settlementService.applyRegularDuesToCurrentSettlement(regularDues, editorMemberId, OffsetDateTime.now())
+            val changes = RegularDuesChanges(
+                title = regularDues.title != beforeTitle,
+                amount = regularDues.amount != beforeAmount,
+                account = Triple(regularDues.bankName, regularDues.accountNumber, regularDues.accountHolder) != beforeAccount
+            )
+            settlementService.applyRegularDuesToCurrentSettlement(regularDues, editorMemberId, OffsetDateTime.now(), changes)
         } else {
             null
         }

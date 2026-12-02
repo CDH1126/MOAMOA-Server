@@ -356,7 +356,8 @@ class SettlementService(
         val editorMemberId = checkNotNull(memberService.validateAdmin(meetingId, userId).id) { "구성원 식별자가 없습니다." }
         // 새로 추가되는 구성원만 모임 구성원인지 확인 (이미 대상인 구성원은 모임을 나갔어도 목록에 그대로 둘 수 있음)
         // 정산 잠금 전에 납부 항목 엔티티를 불러오면 잠금 조회 때 그 값이 재사용되므로 구성원 ID만 조회
-        val addedMemberIds = memberIds?.let { it - settlementMemberRepository.findMemberIdsBySettlementId(settlementId).toSet() }
+        val beforeMemberIds = memberIds?.let { settlementMemberRepository.findMemberIdsBySettlementId(settlementId).toSet() }
+        val addedMemberIds = beforeMemberIds?.let { memberIds - it }
         addedMemberIds?.takeIf { it.isNotEmpty() }?.let { validateTargetMembers(meetingId, it) }
 
         // 잠금 순서: 공지 → 일정 → 정산 (정산 취소·공지 삭제의 공지 → 정산, 정산 생성·일정 삭제의 일정 → 정산과 같은 방향)
@@ -383,8 +384,8 @@ class SettlementService(
         val payments = settlementMemberRepository.findAllBySettlementIdOrderByIdAsc(settlementId)
         val currentMemberIds = payments.map { it.memberId }.toSet()
         val targetIds = memberIds ?: payments.map { it.memberId }
-        // 잠금 전에 읽은 뒤 다른 관리자가 대상을 먼저 바꿨으면, 옛 화면 기준 요청으로 덮어쓰지 않도록 409
-        if ((targetIds - currentMemberIds - addedMemberIds.orEmpty()).isNotEmpty()) {
+        // 잠금 전에 읽은 뒤 다른 관리자가 대상을 먼저 바꿨으면(빼거나 추가), 옛 화면 기준 요청으로 덮어쓰지 않도록 409
+        if (beforeMemberIds != null && beforeMemberIds != currentMemberIds) {
             throw ApiException(ErrorCode.CONFLICT, "다른 관리자가 정산 대상을 먼저 수정했습니다. 새로 고친 뒤 다시 시도해 주세요.")
         }
         val membersChanged = targetIds.toSet() != currentMemberIds
@@ -463,11 +464,17 @@ class SettlementService(
         )
     }
 
-    // 정기 회비 수정(4-9)의 이번 회차 반영: 바뀐 제목·1인 금액·계좌를 이번 회차 정산에도 적용
+    // 정기 회비 수정(4-9)의 이번 회차 반영: 이번 수정으로 실제로 바뀐 제목·1인 금액·계좌만 이번 회차 정산에도 적용
+    // (바뀌지 않은 항목은 4-11로 이번 회차만 따로 고친 값을 유지)
     // 정기 회비 잠금을 잡은 뒤 호출 (잠금 순서: 정기 회비 → 공지 → 정산)
     // 반영하면 true, 진행 중이 아니거나 제출 기록이 있으면 false, 이번 회차 정산이 없으면 null
     @Transactional
-    fun applyRegularDuesToCurrentSettlement(regularDues: RegularDues, editorMemberId: Long, now: OffsetDateTime): Boolean? {
+    fun applyRegularDuesToCurrentSettlement(
+        regularDues: RegularDues,
+        editorMemberId: Long,
+        now: OffsetDateTime,
+        changes: RegularDuesChanges
+    ): Boolean? {
         val meetingId = regularDues.meetingId
         val regularDuesId = checkNotNull(regularDues.id) { "정기 회비 식별자가 없습니다." }
         val period = billingPeriod(regularDues, now.withOffsetSameInstant(KST).toLocalDate())
@@ -482,26 +489,32 @@ class SettlementService(
             return false
         }
 
-        val amountChanged = payments.any { it.amount != regularDues.amount }
-        payments.forEach { it.amount = regularDues.amount }
+        val amountChanged = changes.amount && payments.any { it.amount != regularDues.amount }
+        if (changes.amount) {
+            payments.forEach { it.amount = regularDues.amount }
+        }
+        // 계좌는 은행명·계좌번호·예금주를 한 묶음으로 반영
+        val accountChanged = changes.account && (
+            regularDues.bankName != settlement.bankName ||
+                regularDues.accountNumber != settlement.accountNumber ||
+                regularDues.accountHolder != settlement.accountHolder
+            )
         val changedItems = changedItems(
             amountChanged = amountChanged,
             membersChanged = false,
-            accountChanged = regularDues.bankName != settlement.bankName ||
-                regularDues.accountNumber != settlement.accountNumber ||
-                regularDues.accountHolder != settlement.accountHolder,
+            accountChanged = accountChanged,
             dueAtChanged = false
         )
         settlement.edit(
-            title = regularDues.title,
+            title = if (changes.title) regularDues.title else settlement.title,
             scheduleId = settlement.scheduleId,
-            totalAmount = periodTotalAmount(regularDues.amount, payments.size),
-            bankName = regularDues.bankName,
-            accountNumber = regularDues.accountNumber,
-            accountHolder = regularDues.accountHolder,
+            totalAmount = periodTotalAmount(payments.first().amount, payments.size),
+            bankName = if (changes.account) regularDues.bankName else settlement.bankName,
+            accountNumber = if (changes.account) regularDues.accountNumber else settlement.accountNumber,
+            accountHolder = if (changes.account) regularDues.accountHolder else settlement.accountHolder,
             dueAt = settlement.dueAt
         )
-        replaceNoticeIfChanged(meetingId, settlement, editorMemberId, changedItems, regularDues.amount)
+        replaceNoticeIfChanged(meetingId, settlement, editorMemberId, changedItems, payments.first().amount)
         return true
     }
 
@@ -730,3 +743,6 @@ internal fun splitAmount(totalAmount: Int, memberIds: List<Long>, creatorMemberI
     val payer = if (creatorMemberId in memberIds) creatorMemberId else memberIds.min()
     return memberIds.associateWith { if (it == payer) baseAmount + remainder else baseAmount }
 }
+
+// 정기 회비 수정(4-9)에서 실제로 바뀐 항목 (이번 회차 반영 범위)
+data class RegularDuesChanges(val title: Boolean, val amount: Boolean, val account: Boolean)
