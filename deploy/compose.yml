@@ -26,6 +26,7 @@ services:
       DB_PASSWORD: ${DB_PASSWORD}
       JWT_SECRET: ${JWT_SECRET}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS}
+      QA_MODE_ENABLED: ${QA_MODE_ENABLED:-false}
       SPRING_JPA_HIBERNATE_DDL_AUTO: update
     # 외부 요청은 Nginx를 거치도록 EC2 내부에서만 8080 공개
     ports:
