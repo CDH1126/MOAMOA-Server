@@ -175,6 +175,8 @@ class SettlementUpdateIntegrationTests : BehaviorSpec() {
                 Then("나간 구성원은 다시 확인하지 않아 200이고 대상은 그대로, 계좌만 바뀐다") {
                     val m = savedMeeting()
                     val settlementId = createGeneral(m, listOf(m.admin, m.members[0], m.members[1]))
+                    // 미납이면 모임을 나갈 수 없으므로(1-8) 납부 완료를 제출한 뒤 나감
+                    settlementService.submitPayment(m.meetingId, m.memberUserIds[1], settlementId)
                     memberService.leaveMeeting(m.meetingId, m.memberUserIds[1])
 
                     val response = update(
