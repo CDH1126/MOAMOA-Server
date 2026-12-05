@@ -131,6 +131,7 @@ Copy-Item .env.example .env
 - QA 모드에서도 `Authorization` 헤더가 있으면 QA 모드가 아닐 때와 같이 토큰을 검증합니다. 위조·만료 토큰은 401이고, 회원가입·로그인으로 받은 토큰을 보내면 `X-QA-User` 헤더와 관계없이 그 계정으로 처리되어 내 정보·회원 탈퇴 등 계정 API도 확인할 수 있습니다.
 - QA 사용자는 무작위 비밀번호로 만들어 로그인할 수 없습니다. QA 모드가 켜져 있으면 주소만 알면 누구나 모든 API를 호출할 수 있으므로 QA 기간에만 켭니다.
 - 운영 서버의 `QA_MODE_ENABLED`는 GitHub `production` Environment variable `PROD_QA_MODE_ENABLED`(`true`·`false`, 선택)로 관리합니다. 값이 없으면 `false`이고, 값을 바꾼 뒤 다시 배포해야 반영됩니다.
+- 운영 서버의 메일 계정은 GitHub `production` Environment variable `PROD_MAIL_USERNAME`과 secret `PROD_MAIL_PASSWORD`로 관리하며, 값이 없으면 배포가 중단됩니다. `MAIL_HOST`·`MAIL_PORT`는 `deploy/compose.yml`에 Gmail 값으로 고정하고, `MAIL_FROM`은 `MAIL_USERNAME`과 같은 값을 씁니다.
 - `./gradlew test`는 테스트 전용 H2 설정을 사용하므로 `.env`와 PostgreSQL 서버 없이 실행할 수 있습니다.
 
 ### 2. 작업 흐름
