@@ -29,12 +29,13 @@ class WebConfig(
         SpringDocUtils.getConfig().addAnnotationsToIgnore(CurrentUserId::class.java)
     }
 
-    // QA 모드면 토큰 대신 X-QA-User 헤더로 요청자를 정하는 Resolver만 등록 (기본은 액세스 토큰 Resolver)
+    // QA 모드면 Authorization 헤더가 없는 요청만 X-QA-User 헤더로 요청자를 정하는 Resolver 등록 (기본은 액세스 토큰 Resolver)
     override fun addArgumentResolvers(resolvers: MutableList<HandlerMethodArgumentResolver>) {
+        val tokenResolver = CurrentUserIdArgumentResolver(jwtTokenProvider)
         val resolver = if (qaModeEnabled) {
-            QaCurrentUserIdArgumentResolver(appUserRepository)
+            QaCurrentUserIdArgumentResolver(tokenResolver, appUserRepository)
         } else {
-            CurrentUserIdArgumentResolver(jwtTokenProvider)
+            tokenResolver
         }
         resolvers.add(resolver)
     }

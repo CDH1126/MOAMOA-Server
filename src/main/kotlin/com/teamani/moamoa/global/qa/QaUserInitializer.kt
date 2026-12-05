@@ -24,7 +24,7 @@ class QaUserInitializer(
 
     override fun run(args: ApplicationArguments) {
         log.warn(
-            "QA 모드 활성화: 액세스 토큰 없이 모든 API 호출 가능, {} 헤더(1~{})로 요청자 지정",
+            "QA 모드 활성화: Authorization 헤더 없이 모든 API 호출 가능, {} 헤더(1~{})로 요청자 지정",
             QaUsers.HEADER, QaUsers.COUNT
         )
 

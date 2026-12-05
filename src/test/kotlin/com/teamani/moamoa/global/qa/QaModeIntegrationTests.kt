@@ -19,8 +19,9 @@ import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.get
 import org.springframework.test.web.servlet.patch
 import org.springframework.test.web.servlet.post
+import java.util.UUID
 
-// QA 모드에서 액세스 토큰 없이 X-QA-User 헤더로 요청자가 정해지는지 실제 HTTP 응답으로 검증
+// QA 모드에서 Authorization 헤더가 없으면 X-QA-User 헤더로, 있으면 토큰으로 요청자가 정해지는지 실제 HTTP 응답으로 검증
 // 다른 테스트 컨텍스트와 H2 메모리 DB를 공유하지 않도록 QA 전용 DB 이름 사용
 @SpringBootTest(
     properties = [
@@ -69,7 +70,8 @@ class QaModeIntegrationTests : BehaviorSpec() {
                 Then("이미 있는 사용자는 건너뛰어 QA 사용자는 3명만 존재한다") {
                     qaUserInitializer.run(DefaultApplicationArguments())
 
-                    appUserRepository.findAll().count { it.email.endsWith(QA_EMAIL_DOMAIN) } shouldBe QaUsers.COUNT
+                    val qaEmails = QaUsers.NUMBERS.map { QaUsers.email(it) }.toSet()
+                    appUserRepository.findAll().count { it.email in qaEmails } shouldBe QaUsers.COUNT
                 }
             }
         }
@@ -92,15 +94,43 @@ class QaModeIntegrationTests : BehaviorSpec() {
                     }
                 }
             }
+        }
 
-            When("만료·위조된 토큰을 Authorization 헤더로 보내면") {
-                Then("토큰을 확인하지 않아 401 없이 X-QA-User 헤더 기준으로 처리한다") {
+        Given("Authorization 헤더를 보낼 때") {
+            When("회원가입으로 받은 실제 토큰과 X-QA-User 헤더를 함께 보내면") {
+                Then("X-QA-User 헤더 대신 토큰의 사용자로 처리되어 200을 응답한다") {
+                    val email = "real-${UUID.randomUUID()}@example.com"
+                    val signUpBody = mockMvc.post("/v1/users") {
+                        contentType = MediaType.APPLICATION_JSON
+                        content = """{ "name": "실제 사용자", "email": "$email", "password": "password1", "agreedToTerms": true }"""
+                    }.andExpect {
+                        status { isCreated() }
+                    }.andReturn().response.contentAsString
+                    val accessToken = JsonPath.read<String>(signUpBody, "$.data.accessToken")
+
                     mockMvc.get("/v1/me") {
-                        header(HttpHeaders.AUTHORIZATION, "Bearer invalid-token")
-                        header(QaUsers.HEADER, "3")
+                        header(HttpHeaders.AUTHORIZATION, "Bearer $accessToken")
+                        header(QaUsers.HEADER, "2")
                     }.andExpect {
                         status { isOk() }
-                        jsonPath("$.data.email") { value(QaUsers.email(3)) }
+                        jsonPath("$.data.email") { value(email) }
+                    }
+                }
+            }
+
+            listOf(
+                "위조된 토큰" to "Bearer invalid-token",
+                "빈 값" to "",
+            ).forEach { (case, authorization) ->
+                When("Authorization 헤더가 ${case}이면 X-QA-User 헤더가 있어도") {
+                    Then("QA 모드가 아닐 때와 같이 401 UNAUTHORIZED를 응답한다") {
+                        mockMvc.get("/v1/me") {
+                            header(HttpHeaders.AUTHORIZATION, authorization)
+                            header(QaUsers.HEADER, "3")
+                        }.andExpect {
+                            status { isUnauthorized() }
+                            jsonPath("$.error.code") { value("UNAUTHORIZED") }
+                        }
                     }
                 }
             }
@@ -191,9 +221,5 @@ class QaModeIntegrationTests : BehaviorSpec() {
                 }
             }
         }
-    }
-
-    companion object {
-        private const val QA_EMAIL_DOMAIN = "@moamoa.test"
     }
 }
