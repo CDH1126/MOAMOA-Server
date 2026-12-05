@@ -126,6 +126,7 @@ Copy-Item .env.example .env
 - `CORS_ALLOWED_ORIGINS`는 브라우저에서 다른 도메인의 웹 프론트엔드가 API를 호출할 때만 필요합니다. 비워 두면 허용 Origin이 없어 브라우저의 교차 출처 요청은 거부되고, 앱과 Swagger UI는 영향이 없습니다.
 - 운영 서버의 `CORS_ALLOWED_ORIGINS`는 GitHub `production` Environment variable `PROD_CORS_ALLOWED_ORIGINS`로 관리하며, 값이 없으면 배포가 중단됩니다.
 - 메일 변수는 비밀번호 재설정(7-5)에만 쓰입니다. 비워 두어도 서버는 시작되며, 재설정 메일 발송만 실패해 로그에 남습니다. `MAIL_PASSWORD`는 Git에 커밋하지 않습니다.
+- 운영 서버의 메일 계정은 GitHub `production` Environment variable `PROD_MAIL_USERNAME`과 secret `PROD_MAIL_PASSWORD`로 관리하며, 값이 없으면 배포가 중단됩니다. `MAIL_HOST`·`MAIL_PORT`는 `deploy/compose.yml`에 Gmail 값으로 고정하고, `MAIL_FROM`은 `MAIL_USERNAME`과 같은 값을 씁니다.
 - `./gradlew test`는 테스트 전용 H2 설정을 사용하므로 `.env`와 PostgreSQL 서버 없이 실행할 수 있습니다.
 
 ### 2. 작업 흐름
