@@ -15,16 +15,18 @@ import com.teamani.moamoa.schedule.repository.ScheduleResponseRepository
 import com.teamani.moamoa.settlement.repository.SettlementMemberRepository
 import com.teamani.moamoa.user.entity.ProfileColor
 import com.teamani.moamoa.user.repository.AppUserRepository
-import com.teamani.moamoa.vote.repository.VoteRepository
+import com.teamani.moamoa.vote.repository.VoteSelectionRepository
+import com.teamani.moamoa.vote.repository.VoteSubmissionRepository
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
-// 탈퇴 시 투표 응답·출석·공지 읽음 기록 삭제는 VoteService·AttendanceService·NoticeService가 MemberService를 사용하므로 순환 방지를 위해 각 Repository 직접 사용
+// 탈퇴 시 투표 선택·제출, 출석, 공지 읽음 기록 삭제는 VoteService·AttendanceService·NoticeService가 MemberService를 사용하므로 순환 방지를 위해 각 Repository 직접 사용
 @Service
 class MemberService(
     private val meetingRepository: MeetingRepository,
     private val memberRepository: MemberRepository,
-    private val voteRepository: VoteRepository,
+    private val voteSelectionRepository: VoteSelectionRepository,
+    private val voteSubmissionRepository: VoteSubmissionRepository,
     private val attendanceRepository: AttendanceRepository,
     private val noticeReadRepository: NoticeReadRepository,
     private val appUserRepository: AppUserRepository,
@@ -127,10 +129,11 @@ class MemberService(
         members.forEach { removeMember(it) }
     }
 
-    // 구성원 삭제 전 같은 트랜잭션에서 투표 응답, 출석 기록, 공지 읽음 기록, 일정 참석 응답 먼저 삭제 (정산·납부 기록은 유지)
+    // 구성원 삭제 전 같은 트랜잭션에서 투표 선택·제출 기록, 출석 기록, 공지 읽음 기록, 일정 참석 응답 먼저 삭제 (정산·납부 기록은 유지)
     private fun removeMember(member: Member) {
         val memberId = checkNotNull(member.id) { "구성원 식별자가 없습니다." }
-        voteRepository.deleteAllByMemberId(memberId)
+        voteSelectionRepository.deleteAllByMemberId(memberId)
+        voteSubmissionRepository.deleteAllByMemberId(memberId)
         attendanceRepository.deleteAllByMemberId(memberId)
         noticeReadRepository.deleteAllByMemberId(memberId)
         scheduleResponseRepository.deleteAllByMemberId(memberId)
